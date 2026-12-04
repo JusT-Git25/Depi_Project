@@ -1,44 +1,61 @@
 {
+  "dataset_info": {
+    "raw_rows": 253680,
+    "duplicates_removed": 23899,
+    "deduplicated_rows": 229781,
+    "target_column": "Diabetes_012",
+    "class_counts_raw": {
+      "0": 213703,
+      "1": 4631,
+      "2": 35346
+    },
+    "class_counts_dedup": {
+      "0": 190055,
+      "1": 4629,
+      "2": 35097
+    },
+    "target_definition": "Binary target: Diabetes_012 == 2 (diagnosed diabetes) is positive (1); 0 (no diabetes) and 1 (prediabetes) are negative (0), matching UCI Diabetes_binary. Prediabetes is not modeled as a positive class by the survey model."
+  },
   "calibration": {
-    "Brier": 0.09737830292336389,
-    "LogLoss": 0.31431934157113744,
-    "ECE": 0.002577500429118775,
-    "MeanPredicted": 0.13997540205695883,
-    "ObservedRate": 0.13932907600126143,
-    "ROC-AUC": 0.8269814614374222,
-    "PR-AUC": 0.4230067736110268
+    "Brier": 0.10464458706508442,
+    "LogLoss": 0.33583627855749093,
+    "ECE": 0.0042942506155223105,
+    "MeanPredicted": 0.1519096382171376,
+    "ObservedRate": 0.15275148508388275,
+    "ROC-AUC": 0.8196127417311638,
+    "PR-AUC": 0.4429465550947354
   },
   "clinical_threshold": {
-    "Threshold": 0.13439370303886042,
-    "Recall": 0.8067619182345452,
-    "Precision": 0.30129966187658497,
-    "Specificity": 0.6971397164907138,
-    "F1": 0.43874293187675506,
-    "FlaggedShare": 0.3730684326710817,
-    "TP": 5703,
-    "FP": 13225,
-    "FN": 1366,
-    "TN": 30442
+    "Threshold": 0.1406572214420436,
+    "Recall": 0.8091168091168092,
+    "Precision": 0.31073909951310247,
+    "Specificity": 0.6764260215219458,
+    "F1": 0.44902960591327723,
+    "FlaggedShare": 0.39774136692995626,
+    "TP": 5680,
+    "FP": 12599,
+    "FN": 1340,
+    "TN": 26338
   },
   "labs_only": {
-    "Brier": 0.10324163177912339,
-    "LogLoss": 0.3360123985019453,
-    "ECE": 0.003543195772107225,
-    "MeanPredicted": 0.1401314157545233,
-    "ObservedRate": 0.13932907600126143,
-    "ROC-AUC": 0.7894885265151965,
-    "PR-AUC": 0.3622628496477774,
+    "Brier": 0.11125729218519266,
+    "LogLoss": 0.35793794399365425,
+    "ECE": 0.007198072341350457,
+    "MeanPredicted": 0.15063248969932713,
+    "ObservedRate": 0.15275148508388275,
+    "ROC-AUC": 0.7833516531599332,
+    "PR-AUC": 0.37869370417462594,
     "threshold_eval": {
-      "Threshold": 0.13439370303886042,
-      "Recall": 0.7851181213750177,
-      "Precision": 0.2661615192787263,
-      "Specificity": 0.6495751940824879,
-      "F1": 0.39755023100891806,
-      "FlaggedShare": 0.4109902239041312,
-      "TP": 5550,
-      "FP": 15302,
-      "FN": 1519,
-      "TN": 28365
+      "Threshold": 0.1406572214420436,
+      "Recall": 0.7908831908831909,
+      "Precision": 0.27914927849565085,
+      "Specificity": 0.6317898143154326,
+      "F1": 0.4126500427366308,
+      "FlaggedShare": 0.4327741149335248,
+      "TP": 5552,
+      "FP": 14337,
+      "FN": 1468,
+      "TN": 24600
     }
   }
 }

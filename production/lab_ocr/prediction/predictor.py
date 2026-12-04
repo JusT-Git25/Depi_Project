@@ -27,7 +27,7 @@ def _bundle_helpers():
 class PredictionResult(BaseModel):
     status: Literal["ok", "insufficient_data"]
     prediction: str | None = None
-    probabilities: dict[str, float] = Field(default_factory=dict)
+    probabilities: dict[str, float] | None = Field(default_factory=dict)
     used_features: dict[str, float] = Field(default_factory=dict)
     missing_features: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
@@ -40,6 +40,7 @@ class PredictionResult(BaseModel):
     final_level: str | None = None
     risk_level: str | None = None
     flagged_for_screening: bool | None = None
+    needs_recheck: bool = False
     recommendation: str | None = None
     top_risk_factors: list[dict] = Field(default_factory=list)
     lab_signals: dict[str, float] = Field(default_factory=dict)
@@ -102,7 +103,8 @@ class RiskPredictor:
                     "`production` package is importable.")
         return model
 
-    def predict_report(self, report: LabReportResult, *, allow_unreviewed: bool = False) -> PredictionResult:
+    def predict_report(self, report: LabReportResult, *, allow_unreviewed: bool = False,
+                       language: str = "en") -> PredictionResult:
         spec = self.spec
         prepared = prepare_prediction_features(
             report, spec.feature_mapping,
@@ -120,7 +122,7 @@ class RiskPredictor:
 
         is_bundle, run_bundle = _bundle_helpers()
         if is_bundle and is_bundle(self._model):
-            return self._predict_bundle(spec, features, warnings, allow_unreviewed, run_bundle)
+            return self._predict_bundle(spec, features, warnings, allow_unreviewed, run_bundle, language)
 
         filled: dict[str, float] = {}
         for name in spec.feature_order:
@@ -160,7 +162,7 @@ class RiskPredictor:
         return PredictionResult(status="ok", prediction=spec.labels.get(key, key), probabilities=probabilities, **base)
 
     def _predict_bundle(self, spec, features: dict[str, float], warnings: list[str],
-                        allow_unreviewed: bool, run_bundle) -> PredictionResult:
+                        allow_unreviewed: bool, run_bundle, language: str = "en") -> PredictionResult:
         """NaN-tolerant path for the production bundle: only the confirmed labs are used.
 
         Unlike the generic path we do NOT require every feature in `feature_order`:
@@ -177,7 +179,7 @@ class RiskPredictor:
         frame = pd.DataFrame([features])
         bundle = getattr(self._model, "bundle", self._model)
         try:
-            out = run_bundle(bundle, frame, spec.feature_order, allow_unreviewed)
+            out = run_bundle(bundle, frame, spec.feature_order, allow_unreviewed, language=language)
         except Exception as exc:
             logger.warning("Production model execution failed (%s)", type(exc).__name__)
             raise PredictionError("The production model could not run on these values.") from exc
@@ -186,12 +188,14 @@ class RiskPredictor:
         if out["status"] != "ok":
             return PredictionResult(
                 status="insufficient_data",
+                probabilities=out.get("probabilities"),
                 used_features=out.get("used_features", {}),
                 missing_features=out.get("missing_features", []),
                 lab_signals=out.get("lab_signals", {}),
                 clinical_assessment=out.get("clinical_assessment"),
                 glycemic_alert=out.get("glycemic_alert"),
                 survey_risk=out.get("survey_risk"),
+                needs_recheck=bool(out.get("needs_recheck")),
                 warnings=warnings,
                 **base,
             )
@@ -207,6 +211,7 @@ class RiskPredictor:
             risk_score=out.get("risk_score"),
             risk_percent=out.get("risk_percent"),
             flagged_for_screening=out.get("flagged_for_screening"),
+            needs_recheck=bool(out.get("needs_recheck")),
             recommendation=out.get("recommendation"),
             top_risk_factors=out.get("top_risk_factors", []),
             lab_signals=out.get("lab_signals", {}),

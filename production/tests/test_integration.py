@@ -17,6 +17,14 @@ from production.lab_ocr.prediction import RiskPredictor  # noqa: E402
 from production.lab_ocr.schemas import LabReportResult, LabResult  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _offline_advice(monkeypatch):
+    """Never make a real AI call from the integration tests, even if a key is exported."""
+    import production.advisor as advisor
+
+    monkeypatch.setattr(advisor, "get_provider_and_key", lambda: ("anthropic", None, "offline test"))
+
+
 def _result(name, value, unit, reviewed=True):
     return LabResult(test_name=name, original_test_name=name, raw_result_text=f"{name} {value}",
                      value=value, unit=unit, page_number=1,
@@ -40,8 +48,8 @@ def test_bundle_is_wrapped_and_predicts(predictor):
                                            _result("HbA1c", 7.2, "%")))
     assert out.status == "ok"
     assert out.prediction in {"Low", "Elevated", "High"}
-    assert abs(sum(out.probabilities.values()) - 1) < 0.01
-    assert max(out.probabilities, key=out.probabilities.get) == out.prediction
+    assert out.probabilities is None
+    assert out.survey_risk is not None and out.survey_risk["risk_score"] is not None
     # AHA cutoff: total cholesterol 240 -> HighChol = 1
     assert out.used_features["HighChol"] == 1.0
     # HbA1c has no CDC slot: surfaced as a lab signal, not a model input
@@ -159,5 +167,66 @@ def test_lab_only_ocr_report_with_advice_does_not_crash(predictor):
     assert out["risk_score"] is None  # no fabricated score
     assert "advice" in out
     assert out["advice"]["source"] in {"ai", "fallback"}
+
+
+def test_valid_hba1c_survives_an_implausible_glucose():
+    from production.pipeline import predict_from_lab_json
+
+    out = predict_from_lab_json([
+        {"test": "HbA1c", "value": 7.2, "unit": "%"},
+        {"test": "Glucose", "value": 900, "unit": "mg/dL"},  # likely OCR error
+        {"test": "BMI", "value": 27},
+    ], advice=True)
+    assert out["needs_recheck"] is True
+    assert out["clinical_assessment"]["flagged"] is True
+    assert out["final_level"] == "High"          # HbA1c is not discarded
+    assert out["flagged_for_screening"] is True
+    assert any("HbA1c" in f["factor"] for f in out["advice"]["key_factors"])
+
+
+def test_all_glucose_markers_are_evaluated():
+    from production.pipeline import predict_from_lab_json
+
+    out = predict_from_lab_json([
+        {"test": "Fasting Glucose", "value": 90, "unit": "mg/dL"},
+        {"test": "Random Glucose", "value": 260, "unit": "mg/dL"},
+    ])
+    severity = {d["test"]: d["severity"] for d in out["clinical_assessment"]["details"]}
+    assert severity["Fasting Blood Glucose"] == 0
+    assert severity["Random Blood Glucose"] == 2   # a normal fasting value cannot hide this
+    assert out["final_level"] == "High"
+    assert out["flagged_for_screening"] is True
+
+
+def test_needs_recheck_propagates_through_the_model_path():
+    from production.pipeline import predict_from_lab_json
+
+    out = predict_from_lab_json([
+        {"test": "Blood Pressure", "value": "120/80"},
+        {"test": "HbA1c", "value": 74, "unit": "%"},  # implausible, no valid glycemic marker
+    ])
+    assert out["status"] == "ok"                   # a survey score still exists
+    assert out["needs_recheck"] is True
+    assert out["clinical_assessment"]["status"] == "needs_recheck"
+    assert "verify" in out["recommendation"].lower()
+
+
+def test_unknown_only_input_is_insufficient_not_a_crash():
+    from production.pipeline import predict_from_lab_json
+
+    out = predict_from_lab_json([{"test": "Vitamin D", "value": 30}])
+    assert out["status"] == "insufficient_data"
+    assert out["final_level"] is None
+    assert out["unknown_fields"] == ["Vitamin D"]
+
+
+def test_arabic_report_recommendation_is_localized():
+    from production.pipeline import predict_from_report
+
+    out = predict_from_report(_report(_result("HbA1c", 7.4, "%")), language="ar", advice=True)
+    assert out["final_level"] == "High"
+    assert any("\u0600" <= ch <= "\u06ff" for ch in out["recommendation"])
+    assert "Laboratory" not in out["recommendation"]
+    assert out["advice"]["language"] == "ar"
 
 

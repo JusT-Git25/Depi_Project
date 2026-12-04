@@ -100,12 +100,17 @@ function renderPrediction(p) {
   } else {
     const h = el("p", { class: "big" }); h.textContent = p.prediction;
     body.append(h);
-    for (const [label, prob] of Object.entries(p.probabilities).sort((a, b) => b[1] - a[1])) {
-      const bar = el("div", { class: "bar" }, el("span"));
-      bar.firstChild.style.width = `${Math.round(prob * 100)}%`;
-      const l = el("span"); l.textContent = label;
-      const pct = el("span"); pct.textContent = `${(prob * 100).toFixed(1)}%`;
-      body.append(el("div", { class: "prob" }, l, bar, pct));
+    if (p.probabilities) {
+      for (const [label, prob] of Object.entries(p.probabilities).sort((a, b) => b[1] - a[1])) {
+        const bar = el("div", { class: "bar" }, el("span"));
+        bar.firstChild.style.width = `${Math.round(prob * 100)}%`;
+        const l = el("span"); l.textContent = label;
+        const pct = el("span"); pct.textContent = `${(prob * 100).toFixed(1)}%`;
+        body.append(el("div", { class: "prob" }, l, bar, pct));
+      }
+    } else if (p.risk_percent) {
+      const rp = el("p", {}); rp.textContent = `Calibrated diabetes risk: ${p.risk_percent}`;
+      body.append(rp);
     }
   }
   if (p.warnings.length) {

@@ -95,21 +95,53 @@ def labs_only_frame(X: pd.DataFrame) -> pd.DataFrame:
 
 
 # --------------------------------------------------------------------------- data
-def load_data(path: Path = CSV_PATH) -> tuple[pd.DataFrame, pd.Series]:
-    """Load the CDC diabetes CSV and return (raw features, binary target)."""
+def load_data(path: Path = CSV_PATH, deduplicate: bool = True) -> tuple[pd.DataFrame, pd.Series]:
+    """Load the CDC diabetes CSV and return (raw features, binary target).
+
+    Exact duplicate rows (23,899 in the committed BRFSS file) are dropped before
+    splitting by default so test rows never leak into training or calibration.
+    When the 3-class ``Diabetes_012`` column is present, class 2 (diagnosed
+    diabetes) is mapped to 1 and classes 0 (none) and 1 (prediabetes) are
+    mapped to 0, matching UCI ``Diabetes_binary``.
+    """
     df = pd.read_csv(path)
+    if deduplicate:
+        df = df.drop_duplicates().reset_index(drop=True)
     if "Diabetes_binary" in df:
         y = df.pop("Diabetes_binary")
     elif "Diabetes" in df:
         y = df.pop("Diabetes")
     elif "Diabetes_012" in df:
-        # The committed CSV is the 3-class file: 0 = none, 1 = prediabetes, 2 = diabetes.
-        # Class 2 has 35,346 rows (13.9%), the same as the positive class in the binary
-        # target the team's scripts download from UCI, so positives = diabetes only.
+        # 0 = none, 1 = prediabetes, 2 = diabetes.
+        # Class 1 (prediabetes) is grouped into the negative class (0) to match
+        # UCI Diabetes_binary; positives (1) = diagnosed diabetes (class 2) only.
         y = df.pop("Diabetes_012") == 2
     else:
         raise ValueError(f"No diabetes target column found in {path}")
     return df, y.astype(int)
+
+
+def dataset_summary(path: Path = CSV_PATH) -> dict:
+    """Return row counts, duplicate count, and target class breakdown for metadata."""
+    raw = pd.read_csv(path)
+    dedup = raw.drop_duplicates()
+    summary = {
+        "raw_rows": int(len(raw)),
+        "duplicates_removed": int(len(raw) - len(dedup)),
+        "deduplicated_rows": int(len(dedup)),
+    }
+    if "Diabetes_012" in raw:
+        counts_raw = raw["Diabetes_012"].value_counts().to_dict()
+        counts_dedup = dedup["Diabetes_012"].value_counts().to_dict()
+        summary["target_column"] = "Diabetes_012"
+        summary["class_counts_raw"] = {str(int(k)): int(v) for k, v in sorted(counts_raw.items())}
+        summary["class_counts_dedup"] = {str(int(k)): int(v) for k, v in sorted(counts_dedup.items())}
+        summary["target_definition"] = (
+            "Binary target: Diabetes_012 == 2 (diagnosed diabetes) is positive (1); "
+            "0 (no diabetes) and 1 (prediabetes) are negative (0), matching UCI Diabetes_binary. "
+            "Prediabetes is not modeled as a positive class by the survey model."
+        )
+    return summary
 
 
 def get_splits() -> dict[str, tuple[pd.DataFrame, np.ndarray]]:
