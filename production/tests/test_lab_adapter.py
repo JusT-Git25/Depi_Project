@@ -95,6 +95,16 @@ def test_unitless_weight_and_ambiguous_height_are_not_guessed():
     assert any("Height" in w and "no stated unit" in w for w in out["warnings"])
 
 
+def test_unit_in_test_name_is_detected():
+    out = labs_to_cdc([{"test": "Weight (kg)", "value": 70},
+                       {"test": "Height (cm)", "value": 175}])
+    assert out["filled"]["BMI"] == pytest.approx(22.9, abs=0.1)
+
+    out_imp = labs_to_cdc([{"test": "Weight (lbs)", "value": 140},
+                           {"test": "Height (in)", "value": 67}])
+    assert out_imp["filled"]["BMI"] == pytest.approx(21.9, abs=0.1)
+
+
 def test_single_reading_bp_and_chol_emit_brfss_proxy_warnings():
     out = labs_to_cdc([{"test": "Blood Pressure", "value": "140/90", "unit": "mmHg"},
                        {"test": "Total Cholesterol", "value": 240, "unit": "mg/dL"}])

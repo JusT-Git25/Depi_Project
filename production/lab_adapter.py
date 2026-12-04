@@ -188,7 +188,7 @@ _FEET_IN_RE = re.compile(
 )
 
 
-def _parse_height(raw_val: Any) -> tuple[float | None, str, str]:
+def _parse_height(raw_val: Any, name_hint: str = "") -> tuple[float | None, str, str]:
     """Parse a height into metres using the stated unit. Returns (metres, unit, note)."""
     if isinstance(raw_val, dict):
         v = raw_val.get("value", raw_val.get("result", raw_val.get("val")))
@@ -208,7 +208,7 @@ def _parse_height(raw_val: Any) -> tuple[float | None, str, str]:
     num, ublob = _parse_value(raw_val)
     if num is None:
         return None, "", ""
-    unit = _detect_unit(ublob)
+    unit = _detect_unit(ublob) or _detect_unit(name_hint)
     if unit == "cm":
         return num / 100.0, "cm", f"{num:g} cm"
     if unit == "mm":
@@ -228,7 +228,7 @@ def _parse_height(raw_val: Any) -> tuple[float | None, str, str]:
     return None, "missing-unit", f"{num:g}"
 
 
-def _parse_weight(raw_val: Any) -> tuple[float | None, str, str]:
+def _parse_weight(raw_val: Any, name_hint: str = "") -> tuple[float | None, str, str]:
     """Parse a weight into kilograms using the stated unit.
 
     Returns (kg, unit, note). If no unit (kg/lb) is stated, returns (None, "missing-unit", note)
@@ -237,7 +237,7 @@ def _parse_weight(raw_val: Any) -> tuple[float | None, str, str]:
     num, ublob = _parse_value(raw_val)
     if num is None:
         return None, "", ""
-    unit = _detect_unit(ublob)
+    unit = _detect_unit(ublob) or _detect_unit(name_hint)
     if unit == "lb":
         return num / 2.20462, "lb", f"{num:g} lb"
     if unit == "kg":
@@ -365,7 +365,7 @@ def normalize_labs(lab_json: Any) -> dict:
                 issues.append(f"Sex value '{val}' could not be interpreted; ignored.")
             continue
         if c == "height":
-            meters, unit, note = _parse_height(raw_val)
+            meters, unit, note = _parse_height(raw_val, str(raw_name))
             if meters is None:
                 if unit == "missing-unit":
                     issues.append(
@@ -381,7 +381,7 @@ def normalize_labs(lab_json: Any) -> dict:
                 issues.append(f"Height unit was not stated; {note}. Please confirm the unit.")
             continue
         if c == "weight":
-            kg, unit, note = _parse_weight(raw_val)
+            kg, unit, note = _parse_weight(raw_val, str(raw_name))
             if kg is None:
                 if unit == "missing-unit":
                     issues.append(
