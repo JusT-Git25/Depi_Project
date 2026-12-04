@@ -492,8 +492,12 @@ def fallback_advice(prediction: Mapping, patient_data: Mapping | None, language:
 # ----------------------------------------------------------------------------- public API
 def generate_advice(prediction: Mapping, patient_data: Mapping | None = None, language: str = "en",
                     model: str | None = None, client=None, api_key: str | None = None,
-                    provider: str | None = None) -> dict:
-    """Generate health advice for one predict_risk() result. Never raises for AI/network problems."""
+                    provider: str | None = None, llm_consent: bool = False) -> dict:
+    """Generate health advice for one predict_risk() result. Never raises for AI/network problems.
+
+    Health data is only sent to an external LLM when ``llm_consent=True``; otherwise
+    the local rule-based fallback is used.
+    """
     if language not in LANGUAGES:
         raise ValueError(f"language must be one of {sorted(LANGUAGES)}")
     level = prediction.get("final_level") or prediction.get("risk_level")
@@ -507,7 +511,9 @@ def generate_advice(prediction: Mapping, patient_data: Mapping | None = None, la
     active_key = api_key or (client and "provided-by-client") or detected_key
 
     source, reason, advice = "ai", None, None
-    if not active_key and client is None:
+    if not llm_consent:
+        source, reason = "fallback", "LLM consent not granted; using local rule-based fallback."
+    elif not active_key and client is None:
         source, reason = "fallback", (missing_reason or f"{API_KEY_ENV} is not set")
     else:
         chosen_model = model or os.environ.get("AI_MODEL")

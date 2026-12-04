@@ -25,23 +25,25 @@ from production.predict import load_model, predict_risk
 __all__ = ["predict_from_lab_json", "predict_from_report", "predict_from_file", "advise"]
 
 
-def advise(prediction: dict, patient: dict | None = None, language: str = "en") -> dict:
+def advise(prediction: dict, patient: dict | None = None, language: str = "en",
+           llm_consent: bool = False) -> dict:
     """AI advice with a rule-based fallback. Imported lazily (needs the anthropic extra)."""
     from production.advisor import generate_advice
 
-    return generate_advice(prediction, patient, language)
+    return generate_advice(prediction, patient, language, llm_consent=llm_consent)
 
 
-def _with_advice(result: dict, language: str, want_advice: bool) -> dict:
+def _with_advice(result: dict, language: str, want_advice: bool, llm_consent: bool = False) -> dict:
     # A `needs_recheck` result can still carry a valid level (e.g. a high HbA1c
     # next to a misread glucose); only skip advice when there is nothing to advise on.
     if want_advice and (result.get("final_level") or result.get("risk_level")):
         patient_ctx = result.get("used_features") or {}
-        result["advice"] = advise(result, patient=patient_ctx, language=language)
+        result["advice"] = advise(result, patient=patient_ctx, language=language, llm_consent=llm_consent)
     return result
 
 
-def predict_from_lab_json(lab_json: Any, *, language: str = "en", advice: bool = False) -> dict:
+def predict_from_lab_json(lab_json: Any, *, language: str = "en", advice: bool = False,
+                          llm_consent: bool = False) -> dict:
     """OCR JSON (any lab naming/shape) -> prediction (+ optional advice)."""
     from production.lab_adapter import labs_to_cdc
     from production.clinical_rules import evaluate_glycemic_signals
@@ -106,7 +108,7 @@ def predict_from_lab_json(lab_json: Any, *, language: str = "en", advice: bool =
             "unknown_fields": adapted["unknown_fields"],
             "adapter_warnings": adapted["warnings"] + ["No CDC survey features found; evaluated directly from laboratory glycemic signals."],
         }
-        return _with_advice(result, language, advice)
+        return _with_advice(result, language, advice, llm_consent)
 
     try:
         survey_result = predict_risk(adapted["cdc_partial"])
@@ -195,11 +197,11 @@ def predict_from_lab_json(lab_json: Any, *, language: str = "en", advice: bool =
         "unknown_fields": adapted["unknown_fields"],
         "adapter_warnings": adapted["warnings"],
     }
-    return _with_advice(result, language, advice)
+    return _with_advice(result, language, advice, llm_consent)
 
 
 def predict_from_report(report, *, language: str = "en", advice: bool = False,
-                        allow_unreviewed: bool = False) -> dict:
+                        allow_unreviewed: bool = False, llm_consent: bool = False) -> dict:
     """An extracted LabReportResult (from lab_ocr) -> prediction (+ optional advice)."""
     from production.lab_ocr.prediction.spec import ModelSpec
     from production.lab_ocr.prediction.predictor import RiskPredictor
@@ -208,15 +210,16 @@ def predict_from_report(report, *, language: str = "en", advice: bool = False,
     predictor = RiskPredictor(ModelSpec.load(spec_path), model=load_model())
     out = predictor.predict_report(report, allow_unreviewed=allow_unreviewed, language=language)
     result = out.model_dump(mode="json")
-    return _with_advice(result, language, advice)
+    return _with_advice(result, language, advice, llm_consent)
 
 
-def predict_from_file(path: str | Path, *, language: str = "en", advice: bool = False) -> dict:
+def predict_from_file(path: str | Path, *, language: str = "en", advice: bool = False,
+                      llm_consent: bool = False) -> dict:
     """A PDF/image lab report -> OCR -> prediction (+ optional advice)."""
     from production.lab_ocr import LabOCRService
 
     report = LabOCRService().process_file(path)
-    return predict_from_report(report, language=language, advice=advice)
+    return predict_from_report(report, language=language, advice=advice, llm_consent=llm_consent)
 
 
 def main() -> None:
@@ -226,13 +229,17 @@ def main() -> None:
     src.add_argument("--json", help="OCR JSON file (lab_adapter format)")
     parser.add_argument("--lang", default="en", choices=["en", "ar"])
     parser.add_argument("--advice", action="store_true", help="also generate AI advice")
+    parser.add_argument("--llm-consent", action="store_true",
+                        help="consent to sending de-identified risk summary to an external LLM")
     args = parser.parse_args()
 
     if args.json:
         result = predict_from_lab_json(json.loads(Path(args.json).read_text()),
-                                       language=args.lang, advice=args.advice)
+                                       language=args.lang, advice=args.advice,
+                                       llm_consent=args.llm_consent)
     else:
-        result = predict_from_file(args.file, language=args.lang, advice=args.advice)
+        result = predict_from_file(args.file, language=args.lang, advice=args.advice,
+                                   llm_consent=args.llm_consent)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 

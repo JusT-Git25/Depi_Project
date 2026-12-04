@@ -3,12 +3,13 @@
 Run:  python -m lab_ocr serve   (or: uvicorn lab_ocr.api:app)
 Set LAB_OCR_MODEL_SPEC to the model spec JSON to enable prediction.
 """
+import hmac
 import logging
 import os
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -36,11 +37,14 @@ class AdviceRequest(BaseModel):
     prediction: dict
     language: str = "en"
     patient: dict | None = None
+    llm_consent: bool = False
 
 
-def create_app(service: LabOCRService | None = None, predictor=None, model_spec_path: str | None = None) -> FastAPI:
+def create_app(service: LabOCRService | None = None, predictor=None, model_spec_path: str | None = None,
+               api_key: str | None = None) -> FastAPI:
     app = FastAPI(title="Lab Report Analyzer", docs_url=None, redoc_url=None, openapi_url=None)
     service = service or LabOCRService(OCRConfig())
+    configured_key = api_key if api_key is not None else (os.getenv("LAB_OCR_API_KEY", "").strip() or None)
     state = {"predictor": predictor, "model_error": None}
 
     spec_path = model_spec_path or os.getenv("LAB_OCR_MODEL_SPEC")
@@ -51,6 +55,18 @@ def create_app(service: LabOCRService | None = None, predictor=None, model_spec_
         except LabOCRError as exc:
             state["model_error"] = str(exc)
             logger.error("Model could not be loaded: %s", exc)
+
+    @app.middleware("http")
+    async def api_key_auth(request: Request, call_next):
+        if configured_key and request.url.path.startswith("/api/") and request.url.path != "/api/health":
+            token = request.headers.get("x-api-key", "").strip()
+            if not token:
+                auth = request.headers.get("authorization", "")
+                if auth.lower().startswith("bearer "):
+                    token = auth[7:].strip()
+            if not token or not hmac.compare_digest(token, configured_key):
+                return JSONResponse({"detail": "Invalid or missing API key."}, status_code=401)
+        return await call_next(request)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -78,6 +94,7 @@ def create_app(service: LabOCRService | None = None, predictor=None, model_spec_
             "model_error": state["model_error"],
             "known_tests": sorted(p.spec.feature_mapping) if p else [],
             "max_file_size_mb": service.config.max_file_size_mb,
+            "auth_enabled": bool(configured_key),
         }
 
     @app.post("/api/extract")
@@ -117,7 +134,7 @@ def create_app(service: LabOCRService | None = None, predictor=None, model_spec_
         except ImportError:
             raise HTTPException(503, "The advice module is not installed on this server.")
         try:
-            return generate_advice(body.prediction, body.patient, body.language)
+            return generate_advice(body.prediction, body.patient, body.language, llm_consent=body.llm_consent)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
 

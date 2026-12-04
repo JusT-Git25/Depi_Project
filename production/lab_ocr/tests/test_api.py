@@ -78,3 +78,16 @@ def test_export_csv(client):
     r = client.post("/api/export/csv", json={"results": body["results"]})
     assert r.status_code == 200 and "Glucose" in r.text
     assert client.post("/api/export/xml", json={"results": []}).status_code == 404
+
+
+def test_api_key_authentication(predictor):
+    c = TestClient(create_app(LabOCRService(OCRConfig(), engine=FakeEngine()), predictor=predictor, api_key="secret-123"))
+    # Health remains accessible and reports auth_enabled
+    h = c.get("/api/health")
+    assert h.status_code == 200 and h.json()["auth_enabled"] is True
+    # Protected endpoints reject missing or wrong keys
+    assert c.post("/api/predict", json={"results": []}).status_code == 401
+    assert c.post("/api/predict", json={"results": []}, headers={"X-API-Key": "wrong"}).status_code == 401
+    # Valid X-API-Key or Bearer token succeeds
+    assert c.post("/api/predict", json={"results": []}, headers={"X-API-Key": "secret-123"}).status_code == 200
+    assert c.post("/api/predict", json={"results": []}, headers={"Authorization": "Bearer secret-123"}).status_code == 200
