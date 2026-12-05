@@ -13,6 +13,10 @@
     Predictions are statistical estimates, not a diagnosis.</p>
   <div id="demo-banner" class="banner danger" hidden>DEMO MODEL: trained on made-up data. Its output means nothing medically.</div>
   <div id="model-banner" class="banner" hidden></div>
+  <div id="auth-bar" class="banner" hidden>
+    <label for="api-key">API key required: </label>
+    <input type="password" id="api-key" placeholder="Enter X-API-Key" autocomplete="off">
+  </div>
 
   <section aria-labelledby="s1">
     <h2 id="s1">1. Upload your lab report</h2>
@@ -49,6 +53,11 @@
   <section id="prediction" aria-labelledby="s3" hidden>
     <h2 id="s3">3. Result</h2>
     <div id="pred-body"></div>
+    <div id="advice-section" hidden>
+      <label class="confirm"><input type="checkbox" id="llm-consent"> I consent to sending my de-identified risk summary to an external AI advisor (otherwise local rule-based advice is used)</label>
+      <div class="actions"><button id="get-advice">Get Advice</button></div>
+      <div id="advice-body"></div>
+    </div>
   </section>
 </main>
 <script src="/static/app.js"></script>
