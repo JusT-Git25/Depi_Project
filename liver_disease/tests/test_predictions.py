@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Any, Dict
 
 import pandas as pd
+import pytest
 
 from liver_disease.config import DEFAULT_MODEL_ARTIFACT_PATH
+from liver_disease.models.explain import SHAP_AVAILABLE
 from liver_disease.models.predict import LiverDiseasePredictor, categorize_risk
 
 
@@ -80,6 +82,7 @@ def test_batch_prediction_supports_both_schemas(
     assert preds_api[1]["probability"] == preds_raw[1]["probability"]
 
 
+@pytest.mark.skipif(not SHAP_AVAILABLE, reason="Optional 'shap' package is not installed")
 def test_shap_explanation_output(sample_high_risk_patient: Dict[str, Any]) -> None:
     predictor = LiverDiseasePredictor(DEFAULT_MODEL_ARTIFACT_PATH)
     res = predictor.explain_one(sample_high_risk_patient, top_k=5)
