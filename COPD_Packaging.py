@@ -24,8 +24,13 @@ Input coding for predict_risk (CDC BRFSS):
               Leave out for people with SMOKE100 = 2 (it is set to 0 = never smoked automatically).
     EXERANY2  any exercise in the past 30 days: 1 = yes, 2 = no
     GENHLTH   general health: 1 = excellent, 2 = very good, 3 = good, 4 = fair, 5 = poor
-A missing field is filled with the same value the EDA notebook used (median / most frequent) and is
-listed in "missing_features" in the result.
+Missing inputs: up to MAX_MISSING_FIELDS (2) fields may be left out; they are filled with the same value the
+EDA notebook used (median / most frequent) and listed in "missing_features". Age is mandatory. With more
+missing than that the model does NOT invent a number: "Risk Score (%)" is None and Category is "Insufficient data".
+
+What the score means: the estimated chance of a SELF-REPORTED COPD diagnosis among survey respondents with similar
+answers (8.1% of the survey reported COPD). It is calibrated to that survey, not to a clinical population, so use
+"relative_to_average" (score divided by that 8.1%) when talking to a user.
 """
 import json
 import sys
@@ -48,7 +53,8 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import StratifiedKFold, train_test_split
 
-from copd_data import balance, cleaning_settings, get_train_test, prepare_patient
+from copd_data import (balance, cleaning_settings, get_train_test_groups, group_split_idx,
+                       prepare_patient, shared_profiles)
 
 ROOT = Path(__file__).resolve().parent
 ARTIFACT_DIR = ROOT / "artifacts"
@@ -60,6 +66,9 @@ RANDOM_STATE = 42
 TARGET_RECALL = 0.80       # screening goal (same as the diabetes model)
 HIGH_RISK_CUTOFF = 0.30    # calibrated probability above which risk is "High" (~4x the 8% base rate)
 MIN_FACTOR_IMPACT = 0.10   # log-odds; smaller contributions are noise
+MAX_MISSING_FIELDS = 2     # of the 6 model features; more than this -> no score (age is always required)
+SCORE_MEANING = ("Estimated chance of a self-reported COPD diagnosis among survey respondents with similar answers "
+                 "(base rate in the survey: {base:.1f}%). Not a clinical probability.")
 
 
 def lgbm_params() -> dict:
@@ -89,12 +98,20 @@ RECOMMENDATIONS = {
 
 # ---------------------------------------------------------------------- data
 def get_splits():
-    """fit (balanced) / cal (natural) / test (natural). Cleaning is done in the EDA notebook."""
-    X_tv, X_test, y_tv, y_test = get_train_test()
-    X_fit, X_cal, y_fit, y_cal = train_test_split(
-        X_tv, y_tv, test_size=0.25, random_state=RANDOM_STATE, stratify=y_tv)
+    """fit (balanced) / cal (natural) / test (natural), all split BY PROFILE (see copd_data.py).
+
+    Cleaning is done in the EDA notebook. Returns the three splits plus the number of rows that share a
+    profile across each pair of splits (must all be 0).
+    """
+    X_tv, X_test, y_tv, y_test, g_tv, g_test = get_train_test_groups()
+    fit_idx, cal_idx = group_split_idx(y_tv, g_tv, test_size=0.25, random_state=RANDOM_STATE)
+    X_fit, y_fit = X_tv.iloc[fit_idx], y_tv.iloc[fit_idx]
+    X_cal, y_cal = X_tv.iloc[cal_idx], y_tv.iloc[cal_idx]
+    overlap = {"fit_vs_cal": shared_profiles(g_tv[fit_idx], g_tv[cal_idx]),
+               "fit_vs_test": shared_profiles(g_tv[fit_idx], g_test),
+               "cal_vs_test": shared_profiles(g_tv[cal_idx], g_test)}
     X_fit_bal, y_fit_bal = balance(X_fit, y_fit, random_state=RANDOM_STATE)
-    return (X_fit_bal, y_fit_bal.to_numpy()), (X_cal, y_cal.to_numpy()), (X_test, y_test.to_numpy())
+    return (X_fit_bal, y_fit_bal.to_numpy()), (X_cal, y_cal.to_numpy()), (X_test, y_test.to_numpy()), overlap
 
 
 # ---------------------------------------------------------------- calibration
@@ -155,10 +172,34 @@ def threshold_report(y, p, threshold):
             "TP": tp, "FP": fp, "FN": fn, "TN": tn}
 
 
+def expected_calibration_error(y, p, n_bins=10):
+    """ECE with equal-count bins (92% of people are negative, so equal-width bins would put almost
+    everyone in the first bin): size-weighted gap between mean predicted risk and observed COPD rate."""
+    y, p = np.asarray(y, dtype=float), np.asarray(p, dtype=float)
+    bins = np.array_split(np.argsort(p), n_bins)
+    return float(sum(len(b) / len(p) * abs(y[b].mean() - p[b].mean()) for b in bins))
+
+
+def save_reliability_plot(y, p_raw, p_cal, path, n_bins=10):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from sklearn.calibration import calibration_curve
+    fig, ax = plt.subplots(figsize=(6, 5))
+    for label, p in (("Before calibration (balanced model)", p_raw), ("After calibration", p_cal)):
+        frac, mean = calibration_curve(y, p, n_bins=n_bins, strategy="quantile")
+        ax.plot(mean, frac, marker="o", label=f"{label}  ECE={expected_calibration_error(y, p, n_bins):.3f}")
+    ax.plot([0, 1], [0, 1], "--", color="gray", label="Perfect")
+    ax.set_xlabel("Mean predicted risk"); ax.set_ylabel("Observed COPD rate (test set)")
+    ax.set_title("COPD reliability curve"); ax.legend(); ax.grid(alpha=0.3)
+    fig.tight_layout(); fig.savefig(path, dpi=200); plt.close(fig)
+
+
 # --------------------------------------------------------------------- training
 def train_and_save():
     ARTIFACT_DIR.mkdir(exist_ok=True)
-    (X_fit, y_fit), (X_cal, y_cal), (X_test, y_test) = get_splits()
+    (X_fit, y_fit), (X_cal, y_cal), (X_test, y_test), overlap = get_splits()
+    assert not any(overlap.values()), f"profiles are shared between splits: {overlap}"
     params = lgbm_params()
 
     print(f"Training the Final Tuned LightGBM on {len(X_fit)} balanced rows "
@@ -174,13 +215,17 @@ def train_and_save():
     print(f"Calibration: {method} (CV Brier { {k: round(v, 4) for k, v in cv_scores.items()} }) "
           f"| screening threshold = {threshold:.4f}")
 
-    p_test = apply_calibrator(method, calibrator, model.predict_proba(X_test)[:, 1])
+    raw_test = model.predict_proba(X_test)[:, 1]
+    p_test = apply_calibrator(method, calibrator, raw_test)
     metrics = {
         "ROC-AUC": roc_auc_score(y_test, p_test),
         "PR-AUC": average_precision_score(y_test, p_test),
         "Brier": brier_score_loss(y_test, p_test),
         "MeanPredicted": float(p_test.mean()),
         "ObservedRate": float(np.mean(y_test)),
+        "ECE": expected_calibration_error(y_test, p_test),
+        "ECE_before_calibration": expected_calibration_error(y_test, raw_test),
+        "profile_overlap_rows": overlap,
         "screening_threshold": threshold_report(y_test, p_test, threshold),
         "high_risk_threshold": threshold_report(y_test, p_test, HIGH_RISK_CUTOFF),
     }
@@ -192,9 +237,11 @@ def train_and_save():
         "threshold": threshold,
         "high_risk_cutoff": HIGH_RISK_CUTOFF,
         "target_recall": TARGET_RECALL,
+        "base_rate": float(np.mean(y_cal)),
         "features": cleaning_settings()["features"],
         "lgbm_params": params,
         "balancing": "random under-sampling of the fit split",
+        "split": "grouped by profile: fit / calibration / test share no identical answers",
         "test_metrics": metrics,
         "versions": {"python": sys.version.split()[0], "scikit-learn": sklearn.__version__,
                      "lightgbm": lgb.__version__, "pandas": pd.__version__},
@@ -203,6 +250,9 @@ def train_and_save():
     joblib.dump(bundle, MODEL_PATH, compress=3)
     METRICS_PATH.write_text(json.dumps(metrics, indent=2))
 
+    save_reliability_plot(y_test, raw_test, p_test, ARTIFACT_DIR / "copd_reliability.png")
+    print(f"ECE {metrics['ECE']:.4f} (before calibration {metrics['ECE_before_calibration']:.4f}) "
+          f"| rows sharing a profile between splits: {overlap}")
     s, h = metrics["screening_threshold"], metrics["high_risk_threshold"]
     print(f"\nTest ROC-AUC {metrics['ROC-AUC']:.4f} | PR-AUC {metrics['PR-AUC']:.4f} | Brier {metrics['Brier']:.4f} "
           f"| mean predicted {metrics['MeanPredicted']:.3f} vs observed {metrics['ObservedRate']:.3f}")
@@ -265,8 +315,21 @@ def predict_risk(patient_data, model_path=MODEL_PATH):
     # Per-patient feature contributions in log-odds (last column is the bias)
     contrib = model.predict(X, pred_contrib=True)[:, :-1]
 
+    base_rate = bundle["base_rate"]
+    meaning = SCORE_MEANING.format(base=base_rate * 100)
     results = []
     for i, score in enumerate(scores):
+        if "_AGE80" in missing[i] or len(missing[i]) > MAX_MISSING_FIELDS:
+            results.append({
+                "Risk Score (%)": None,
+                "Category": "Insufficient data",
+                "flagged_for_screening": None,
+                "recommendation": (f"Too many answers are missing (age is required and at most {MAX_MISSING_FIELDS} "
+                                   "other fields may be left out), so no score is given."),
+                "missing_features": missing[i],
+                "disclaimer": DISCLAIMER,
+            })
+            continue
         if score >= bundle["high_risk_cutoff"]:
             category = "High Risk"
         elif score >= bundle["threshold"]:
@@ -280,6 +343,8 @@ def predict_risk(patient_data, model_path=MODEL_PATH):
                    for j in order if contrib[i, j] >= MIN_FACTOR_IMPACT and X.columns[j] not in missing[i]]
         results.append({
             "Risk Score (%)": round(float(score) * 100, 2),
+            "relative_to_average": round(float(score) / base_rate, 1),
+            "score_meaning": meaning,
             "Category": category,
             "flagged_for_screening": bool(score >= bundle["threshold"]),
             "screening_threshold": round(bundle["threshold"], 4),

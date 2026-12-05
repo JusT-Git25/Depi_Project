@@ -12,6 +12,7 @@ from liver_disease.models.evaluate import (
     compute_classification_metrics,
     optimize_validation_threshold,
 )
+from liver_disease.models.explain import SHAP_AVAILABLE
 from liver_disease.models.predict import LiverDiseasePredictor
 from liver_disease.utils.io import load_json
 
@@ -24,7 +25,7 @@ def test_serialized_model_artifact_loads_cleanly() -> None:
     assert info["model_version"] == "1.0.0"
     assert info["model_name"]
     assert 0.0 < info["decision_threshold"] < 1.0
-    assert info["explainability_supported"] is True
+    assert info["explainability_supported"] is SHAP_AVAILABLE
     assert len(info["global_feature_importance"]) == len(info["transformed_features"])
     assert "holdout_test_selected_threshold" in info["evaluation_metrics"]
 

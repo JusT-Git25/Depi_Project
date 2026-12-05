@@ -1,0 +1,14 @@
+{
+  "best_params": {
+    "colsample_bytree": 1.0,
+    "learning_rate": 0.06,
+    "min_child_samples": 200,
+    "n_estimators": 200,
+    "num_leaves": 7
+  },
+  "cv_pr_auc": 0.33885315335024613,
+  "test": {
+    "ROC-AUC": 0.8283756713817405,
+    "PR-AUC": 0.3444552431700231
+  }
+}

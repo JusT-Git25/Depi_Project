@@ -11,6 +11,8 @@ catboost>=1.2,<2
 matplotlib>=3.8,<4
 seaborn>=0.13,<1
 ucimlrepo>=0.0.7,<1
+imbalanced-learn>=0.12,<1
+lazypredict>=0.2,<1
 
 # OCR / API feature (production.lab_ocr)
 pydantic>=2.7,<3
